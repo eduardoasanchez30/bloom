@@ -142,6 +142,7 @@ details>summary::-webkit-details-marker{display:none}details>summary svg{margin-
 <p id="live" class="sr" aria-live="assertive"></p>
 <noscript>Bloom needs JavaScript turned on.</noscript>
 <script src="program.js"></script>
+<script src="foods.js"></script>
 <script src="logic.js"></script>
 <script>
 'use strict';
@@ -259,8 +260,8 @@ function vToday() {
   const score = `<section class="card row" aria-label="Today’s score"><svg class="ring" width="112" height="112" viewBox="0 0 100 100" aria-hidden="true"><circle class="t" cx="50" cy="50" r="42"/>${g.score ? `<circle class="a" cx="50" cy="50" r="42" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - g.score / g.total)}"/>` : ''}<text x="50" y="60" text-anchor="middle" font-size="30" font-weight="800" fill="currentColor">${g.score}</text></svg><div class="grow tight"><h2>${g.score} of ${g.total} 🌸</h2><p class="small">${g.great ? 'A great day.' : `${(g.free ? 4 : 7) - g.score} more for a great day.`}${st > 1 ? ` ${st} great days in a row.` : ''}</p>${hs(wg.lifts, 'Lift')}${hs(wg.cardio, 'Cardio')}</div></section>`;
   const wk = (ok, l) => `<li class="row" style="margin:0;min-height:32px"><span class="tick ${ok ? 'on' : ''}">${ok ? ic.check : ''}</span><span>${l}${ok ? '<span class="sr">, done</span>' : ''}</span></li>`;
   const weekly = `<section class="card stack"><h2>This week’s goals</h2><ul class="tight" style="list-style:none;padding:0">${wk(wg.sessions, '3 workouts and 3 cardio sessions done')}${wk(wg.logged, 'Every set logged')}${wk(wg.improved, 'At least one lift or cardio number improved')}</ul></section>`;
-  const food = g.free ? '' : `<section class="card pinkbg stack"><p>Aim to eat <b>at least</b> about ${P.foodMin} calories today.</p>${btn('go', 'Food basics', '', 'data-tab="me" data-sub="food"')}</section>`;
-  return `<div class="stack big">${head(mood, line, g.free)}${err}${askFast(i) ? fastCard() : ''}${banner}${i.state === 'finished' ? '' : weekStrip(s, i)}${card}${free}${score}<section class="stack"><h2>Daily goals</h2>${goalCards(g)}${!g.free && L.canMoveFree(S, t) ? btn('freeday', 'Make today my free day', 'full') : ''}</section>${weekly}${food}</div>`;
+  const food = g.free ? '' : set().foodLog ? foodCard() : `<section class="card pinkbg stack"><p>Aim to eat <b>at least</b> about ${P.foodMin} calories today.</p>${btn('go', 'Food basics', '', 'data-tab="me" data-sub="food"')}</section>`;
+  return `<div class="stack big">${head(mood, line, g.free)}${err}${askFast(i) ? fastCard() : ''}${banner}${i.state === 'finished' ? '' : weekStrip(s, i)}${card}${free}${score}${set().foodLog ? food : ''}<section class="stack"><h2>Daily goals</h2>${goalCards(g)}${!g.free && L.canMoveFree(S, t) ? btn('freeday', 'Make today my free day', 'full') : ''}</section>${weekly}${set().foodLog ? '' : food}</div>`;
 }
 function weekStrip(s, i) {
   const wd = L.weekday(today());
@@ -279,7 +280,7 @@ function sessionCard(t, i) {
   return `<section class="card hero stack"><h2>${esc(L.isLift(t) ? title(t) : cTitle(t, defaultMode(t)))}</h2>${body}${why ? '<p>You lifted yesterday, so rest your legs today.</p>' : btn('start', 'Start', 'main', `data-t="${t}"`)}</section>`;
 }
 function goalCards(g) {
-  const t = today(), v = S.dailyGoals[t] || {};
+  const t = today(), v = { ...(S.dailyGoals[t] || {}), ...L.foodGoals(S, t) };
   const bub = (k, n, on, label, inner) => `<button class="bub ${on ? 'f' : ''}" data-a="bub" data-k="${k}" data-n="${n}" aria-pressed="${!!on}" aria-label="${label}">${inner}</button>`;
   const nb = (k, n, w) => Array.from({ length: n }, (_, x) => bub(k, x, (v[k] || 0) > x, `${w} ${x + 1}`, (v[k] || 0) > x ? ic.check : x + 1)).join('');
   const lb = (k, a) => a.map((w, x) => bub(k, x, (v[k] || [])[x], w, ((v[k] || [])[x] ? ic.check : '') + w)).join('');
@@ -299,6 +300,33 @@ function vAfter(card) {
   const [b] = P.read.after[0].blocks;
   return `<section class="card ${card ? 'hero' : ''} stack"><h2>${card ? 'What’s next' : 'After the program'}</h2><ul>${b.items.map(x => `<li>${md(x)}</li>`).join('')}</ul>${card || info().state === 'finished' ? `${btn('repeat', 'Repeat weeks 9–12', 'main')}${btn('go', 'See your test report', 'full', 'data-tab="progress"')}` : ''}</section>`;
 }
+
+/* ---------- food log: amounts to reach, no limits ---------- */
+const NAMES = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snacks' };
+const n0 = v => Math.round(v).toLocaleString('en-US'), kcal = v => (set().showCal ? `${n0(v)} cal` : '');
+const reach = (label, have, need, unit, text) => `<div class="tight"><div class="row between"><span class="b">${label}</span><span class="num small">${text || `${n0(have)} of ${n0(need)} ${unit}`}</span></div><div class="meter" role="img" aria-label="${label}: ${n0(have)} of ${n0(need)} ${unit}"><i style="width:${Math.min(100, have / need * 100)}%"></i></div></div>`;
+const calReach = f => (set().showCal ? reach('Calories', f.total.cal, P.need.cal, 'calories', f.total.cal >= P.need.cal ? `${n0(f.total.cal)}, minimum reached` : `${n0(f.total.cal)} so far`) : '');
+const foodCard = () => { const f = L.foodDay(S, today()); return `<section class="card stack"><h2>Food today</h2>${calReach(f)}${set().showCal ? `<p class="small">Aim to eat <b>at least</b> about ${P.foodMin} calories today.</p>` : `<p>${f.list.length ? `${f.list.length} ${f.list.length === 1 ? 'food' : 'foods'} logged.` : 'Nothing logged yet.'}</p>`}<div class="seg">${btn('go', 'Log food', '', 'data-tab="today" data-sub="food"')}${btn('go', 'Food basics', '', 'data-tab="me" data-sub="food"')}</div></section>`; };
+const fDate = () => (U.fd && U.fd <= today() ? U.fd : today());
+function vFood() {
+  const k = fDate(), f = L.foodDay(S, k), t = f.total, y = L.foodDay(S, L.addDays(k, -1));
+  const nav = `<div class="row between">${icon('fday', ic.back, 'Day before', 'data-n="-1"')}<p class="b">${k === today() ? 'Today' : nice(k, { weekday: 'long', month: 'short', day: 'numeric' })}</p><button class="icon" data-a="fday" data-n="1" aria-label="Day after" ${k === today() ? 'disabled style="visibility:hidden"' : ''}>${ic.next}</button></div>`;
+  const head = `<header class="row">${backBtn()}<h1>Food</h1></header>${nav}`;
+  if (L.isFree(S, k)) return `<div class="stack big">${head}<section class="card pinkbg"><h2>Free day! Enjoy your food 🍓</h2><p>Nothing to log.</p></section></div>`;
+  const low = k === today() && set().showCal && L.lowFood(S, today()) ? `<section class="card lilac stack"><p>Your last 3 logged days came in under the minimum. Your body needs that fuel to train and grow, so try adding a snack. If eating enough is hard, talk with a parent or your doctor.</p></section>` : '';
+  const meal = m => { const q = f.meals[m], has = q.items.length, prev = y.meals[m].items.length; return `<section class="tight"><div class="row between"><h2>${NAMES[m]}</h2><span class="small num">${has ? kcal(q.cal) : ''}</span></div>${has ? `<div class="list">${q.items.map(e => `<button class="item" data-a="sheet" data-s="entry" data-i="${e.i}"><span class="grow"><b>${esc(e.name)}</b><span class="soft small" style="display:block">${e.qty === 1 ? '' : e.qty + ' × '}${esc(e.serving)}</span></span><span class="small num">${kcal(e.cal * e.qty)}</span>${ic.next}</button>`).join('')}</div>` : ''}<div class="seg">${btn('addto', `${ic.plus} Add`, '', `data-m="${m}" aria-label="Add to ${NAMES[m]}"`)}${!has && prev ? btn('same', 'Same as day before', '', `data-m="${m}"`) : has > 1 ? btn('sheet', 'Save this meal', '', `data-s="savemeal" data-m="${m}"`) : ''}</div></section>`; };
+  return `<div class="stack big">${head}${low}<section class="card stack">${calReach(f)}${reach('Calcium', t.calcium, P.need.calcium, 'mg')}${reach('Iron', t.iron, P.need.iron, 'mg', `${+t.iron.toFixed(1)} of ${P.need.iron} mg`)}<p class="small">Protein ${n0(t.protein)} g, carbs ${n0(t.carbs)} g.${set().showCal ? ` Aim to reach at least about ${P.foodMin} calories. More is fine.` : ''}</p></section>${L.MEALS.map(meal).join('')}<p class="small soft">Food values are averages from USDA FoodData Central. Real food varies.</p>${btn('sheet', 'Worried about food or your body?', 'plain full', 'data-s="flags"')}</div>`;
+}
+const allFoods = () => [...S.myFoods, ...FOODS];
+function foodRows() {
+  const q = (U.fq || '').trim().toLowerCase(), row = f => `<button class="item" data-a="sheet" data-s="food" data-id="${esc(f.id)}"><span class="grow"><b>${esc(f.name)}</b><span class="soft small" style="display:block">${esc(f.serving)}</span></span><span class="small num">${kcal(f.cal)}</span>${ic.next}</button>`, box = (h, l) => (l.length ? `<section class="tight"><h2>${h}</h2><div class="list">${l.map(row).join('')}</div></section>` : '');
+  if (q) { const l = allFoods().filter(f => q.split(/\s+/).every(w => (f.name + ' ' + (f.words || '')).toLowerCase().includes(w))); return l.length ? `<div class="list">${l.map(row).join('')}</div>` : `<p>Nothing matches “${esc(U.fq)}.” You can add it as your own food.</p>`; }
+  const seen = new Set(), rec = [];
+  for (const k of Object.keys(S.foodLog).sort().reverse()) for (const e of [...S.foodLog[k]].reverse()) { if (rec.length < 8 && !seen.has(e.id)) { seen.add(e.id); const f = allFoods().find(x => x.id === e.id); if (f) rec.push(f); } }
+  return box('Recent', rec) + box('My foods and meals', S.myFoods.filter(f => !seen.has(f.id))) + box('All foods', FOODS);
+}
+const vAddFood = () => `<div class="stack big"><header class="row">${backBtn('go', 'data-tab="today" data-sub="food"')}<h1>Add to ${NAMES[U.meal || 'snack'].toLowerCase()}</h1></header><input type="search" data-i="fq" placeholder="Search foods" aria-label="Search foods" value="${esc(U.fq || '')}">${btn('sheet', `${ic.plus} Make my own food`, 'full', 'data-s="myfood"')}<div id="foods" class="stack big">${foodRows()}</div></div>`;
+const qtyPick = (f, q) => `<div><span class="lab">Servings (${esc(f.serving)})</span><div class="field"><button class="icon" data-a="fqty" data-n="-0.5" aria-label="Fewer servings">${ic.minus}</button><p class="val num" style="display:grid;place-items:center" aria-live="polite">${q}</p><button class="icon" data-a="fqty" data-n="0.5" aria-label="More servings">${ic.plus}</button></div></div><p>${[kcal(f.cal * q), `${n0(f.protein * q)} g protein`, `${n0(f.carbs * q)} g carbs`, `${n0(f.calcium * q)} mg calcium`, `${+(f.iron * q).toFixed(1)} mg iron`].filter(Boolean).join(', ')}</p>`;
 
 /* ---------- Train ---------- */
 function vTrain() {
@@ -504,8 +532,9 @@ function vSettings() {
   <section class="tight"><h2>Lifting</h2><div class="list">${toggle('back', 'Barbell back squat in weeks 9–12', p.backSquat, '', 'Only if your goblet squat form is solid')}</div></section>
   <section class="tight"><h2>My gym has</h2><div class="list">${eqToggles()}</div></section>
   <section class="tight"><h2>Sounds and reminders</h2><div class="list">${tg('sound', 'Sounds')}${tg('vibrate', 'Vibration')}</div><div class="card stack"><label class="b">Training reminder<input type="time" data-c="trainAt" value="${esc(c.trainAt)}"></label><label class="b">Lights-out reminder<input type="time" data-c="lightsOut" value="${esc(c.lightsOut)}"></label><p class="small soft">Reminders only work while Bloom is open. Clear the time to turn one off.</p></div></section>
+  <section class="tight"><h2>Food</h2><div class="list">${tg('foodLog', 'Food log', 'Turning it off keeps what you logged')}${c.foodLog ? tg('showCal', 'Show calories', 'Counts up to the daily minimum') : ''}</div></section>
   <section class="tight"><h2>Optional and private</h2><div class="list">${tg('weighIn', 'Weekly weigh-in', 'Shows only the 4-week trend')}${tg('photos', 'Progress photos', 'Stay on this phone')}${tg('periods', 'Period notes', 'Start dates only')}</div></section>
-  <section class="card stack"><h2>Backup</h2><p class="small">Everything is saved only on this phone. Export now and then so you don’t lose it. The file includes sleep, weigh-ins and period notes if you use them.</p>${btn('export', 'Export backup', 'full')}<label class="btn full" tabindex="0">Import backup<input type="file" accept=".json,application/json" data-c="import" class="sr"></label>${btn('csv', 'Export lift log (CSV)', 'full')}</section>
+  <section class="card stack"><h2>Backup</h2><p class="small">Everything is saved only on this phone. Export now and then so you don’t lose it. The file includes food, sleep, weigh-ins and period notes if you use them.</p>${btn('export', 'Export backup', 'full')}<label class="btn full" tabindex="0">Import backup<input type="file" accept=".json,application/json" data-c="import" class="sr"></label>${btn('csv', 'Export lift log (CSV)', 'full')}</section>
   ${btn('sheet', 'Reset all data', 'plain full', 'data-s="reset"')}</div>`;
 }
 const eqToggles = () => P.equipment.map(e => { const on = S.profile.equipment[e.id]; return toggle('eq', esc(e.label), on, `data-k="${e.id}"`, on ? '' : esc(e.cardio || [...Object.entries(e.swaps || {}).map(([id, n]) => `${P.exercises[id].name} becomes ${n}.`), ...(e.none ? [`The program lists no swap for ${e.none.map(x => P.exercises[x].name.toLowerCase()).join(' or ')}.`] : [])].join(' '))); }).join('');
@@ -533,6 +562,10 @@ const sheetHtml = {
     return [e.name, `<label class="b">Weight (lb)<input class="val num" type="number" inputmode="decimal" step="0.5" min="0" max="1000" data-c="weight" value="${s.weight}"></label>${e.kind === 'barbell' ? `<section class="tight"><h3>Bar</h3><div class="seg">${[45, 35, 15].map(b => `<button class="pick" data-a="bar" data-n="${b}" aria-pressed="${bar === b}">${b} lb</button>`).join('')}</div></section><section class="card pinkbg"><h3>Each side</h3><p style="font-size:1.5rem;font-weight:800">${p.left < 0 ? 'Lighter than the bar' : p.plates.length ? p.plates.join(' + ') : 'Just the bar'}</p>${p.left > 0 ? `<p class="small">${p.left} lb can’t be loaded evenly.</p>` : ''}</section>` : ''}<section class="tight"><h3>Each tap changes it by</h3><div class="seg">${(e.kind === 'db' ? [2.5, 5] : [2.5, 5, 10, 15]).map(b => `<button class="pick" data-a="stepsize" data-n="${b}" aria-pressed="${st === b}">${b} lb</button>`).join('')}</div></section>${btn('close', 'Done', 'main')}`]; },
   mode: () => ['Swap machine', `<p class="small">The timer keeps going.</p><div class="list">${modesFor(S.active.type).map(m => `<button class="item" data-a="mode" data-m="${m}"><b class="grow">${MODES[m]}</b>${S.active.mode === m ? ic.check : ''}</button>`).join('')}</div>`],
   end: () => { const a = S.active, some = L.isLift(a.type) ? (a.exercises || []).some(e => e.sets.some(s => s.done)) : a.ms > 0 || a.timer; return ['End this session?', `${some ? btn('endsave', L.isLift(a.type) ? 'Save what I did' : 'Stop and log it', 'main') : ''}${btn('close', 'Keep going', some ? 'full' : 'main')}${btn('discard', 'Delete this session', 'plain full')}`]; },
+  food: d => { const f = allFoods().find(x => x.id === d.id); if (!f) return ['Food', '<p>This food was deleted.</p>']; return [f.name, `${qtyPick(f, d.qty || 1)}${btn('addfood', `Add to ${NAMES[U.meal || 'snack'].toLowerCase()}`, 'main')}${S.myFoods.includes(f) ? btn('delfood', 'Delete this food', 'plain full') : ''}`]; },
+  entry: d => { const e = (S.foodLog[fDate()] || [])[d.i]; if (!e) return ['Food', '<p>This was removed.</p>']; return [e.name, `${qtyPick(e, e.qty)}${btn('close', 'Done', 'main')}${btn('delentry', 'Remove', 'plain full')}`]; },
+  savemeal: d => ['Save this meal', `<p>Next time you can add it in one tap.</p><label class="b">Name<input type="text" id="mn" maxlength="40" placeholder="Chicken and rice bowl" autocomplete="off"></label><label class="b">Servings it makes<input type="number" id="ms" inputmode="decimal" min="1" max="20" value="1"></label>${btn('savemeal', 'Save', 'main', `data-m="${d.m}"`)}`],
+  myfood: d => { const v = d.v = d.v || {}, n = (k, l, u) => `<label class="small b">${l}<input type="number" inputmode="decimal" min="0" step="any" data-c="cf" data-k="${k}" value="${v[k] ?? ''}" placeholder="${u}"></label>`; return ['My own food', `<label class="b">Name<input type="text" maxlength="40" data-c="cf" data-k="name" value="${esc(v.name || '')}" autocomplete="off"></label><label class="b">Serving size<input type="text" maxlength="30" data-c="cf" data-k="serving" value="${esc(v.serving || '')}" placeholder="1 cup" autocomplete="off"></label><p class="small">Copy these from the label. Leave any you don’t know empty.</p><div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">${set().showCal ? n('cal', 'Calories', '0') : ''}${n('protein', 'Protein (g)', '0')}${n('carbs', 'Carbs (g)', '0')}${n('calcium', 'Calcium (mg)', '0')}${n('iron', 'Iron (mg)', '0')}</div><div class="list">${toggle('cft', 'Protein food', v.p, 'data-k="p"')}${toggle('cft', 'Fruit or vegetable', v.v, 'data-k="v"')}${toggle('cft', 'Milk, yogurt or cheese', v.d, 'data-k="d"')}</div>${btn('savefood', 'Save food', 'main')}`]; },
   reset: () => ['Reset all data', `<p>This deletes every workout, goal, note and photo on this phone. It can’t be undone. Export a backup first if you might want it.</p><label class="b">Type RESET to confirm<input type="text" id="rs" autocomplete="off" autocapitalize="characters"></label>${btn('reset', 'Delete everything', 'main')}`],
   importOk: d => ['Replace your data?', `<p>This backup has ${d.b.sessions.length} sessions. It replaces everything in Bloom on this phone now (${S.sessions.length} sessions). Photos stay as they are.</p>${btn('importok', 'Replace my data', 'main')}${btn('close', 'Cancel', 'full')}`],
   session: d => { const s = S.sessions.find(x => x.id === d.id); if (!s) return ['Session', '<p>This session was deleted.</p>']; const inp = (path, v, l, st = 'any') => `<label class="small b">${l}<input type="number" inputmode="decimal" step="${st}" min="0" data-c="edit" data-p="${path}" value="${v ?? ''}"></label>`;
@@ -546,7 +579,7 @@ $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeS
 
 /* ---------- drawing ---------- */
 const TABS = [['today', 'Today'], ['train', 'Train'], ['progress', 'Progress'], ['plan', 'Plan'], ['me', 'Me']];
-const VIEWS = { today: vToday, train: vTrain, progress: vProgress, plan: vPlan, me: vMe };
+const VIEWS = { today: () => (U.sub === 'food' ? vFood() : U.sub === 'addfood' ? vAddFood() : vToday()), train: vTrain, progress: vProgress, plan: vPlan, me: vMe };
 const sig = el => (el && el.dataset && (el.dataset.a || el.dataset.c) ? JSON.stringify(el.dataset) : null);
 let drawn = '';
 function render(top) {
@@ -608,12 +641,22 @@ const scrollEx = () => { const el = $('[data-ex]'); if (el) scrollTo({ top: el.g
 function download(name, text, type) { const u = URL.createObjectURL(new Blob([text], { type })), a = document.createElement('a'); a.href = u; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); }
 const wasGreat = f => { const b = L.dayGoals(S, today(), today()).great; f(); const g = L.dayGoals(S, today(), today()); commit(); if (!b && g.great) { hearts(); toast('A great day!'); } };
 
+const foodDone = f => { if (fDate() === today()) wasGreat(f); else { f(); commit(); } };
 const ACT = {
+  fday: d => { const k = L.addDays(fDate(), +d.n); U.fd = k >= today() ? null : k; render(); }, addto: d => { U.meal = d.m; U.fq = ''; go('today', 'addfood'); },
+  fqty: d => { const s = sheet.d, step = +d.n; if (sheet.name === 'entry') { const e = S.foodLog[fDate()][s.i]; e.qty = Math.max(.5, Math.min(20, e.qty + step)); foodDone(() => {}); } else { sheet.d = { ...s, qty: Math.max(.5, Math.min(20, (s.qty || 1) + step)) }; drawSheet(); } const b = $(`#sheet [data-a=fqty][data-n="${d.n}"]`); if (b) b.focus({ preventScroll: true }); },
+  addfood: () => { const { words, ...f } = allFoods().find(x => x.id === sheet.d.id), qty = sheet.d.qty || 1, k = fDate(); closeSheet(); U.sub = 'food'; foodDone(() => { (S.foodLog[k] = S.foodLog[k] || []).push({ ...f, qty, meal: U.meal || 'snack' }); }); toast(`${f.name} added.`); scrollTo(0, 0); },
+  delentry: () => { const k = fDate(); S.foodLog[k].splice(+sheet.d.i, 1); if (!S.foodLog[k].length) delete S.foodLog[k]; closeSheet(); commit(); },
+  same: d => { const k = fDate(), old = L.foodDay(S, L.addDays(k, -1)).meals[d.m].items; foodDone(() => { (S.foodLog[k] = S.foodLog[k] || []).push(...old.map(({ i, ...e }) => ({ ...e }))); }); },
+  savemeal: d => { const name = $('#mn').value.trim(), makes = parseFloat($('#ms').value); if (!name) return toast('Give the meal a name.'); if (!(makes >= 1 && makes <= 20)) return toast('Servings should be 1 to 20.'); S.myFoods.unshift({ id: 'm' + now().toString(36), ...L.mealFood(L.foodDay(S, fDate()).meals[d.m].items, name, makes) }); closeSheet(); commit(); toast(`${name} is saved. Find it when you tap Add.`); },
+  cft: d => { sheet.d.v[d.k] = !sheet.d.v[d.k]; drawSheet(); const b = $(`#sheet [data-a=cft][data-k="${d.k}"]`); if (b) b.focus({ preventScroll: true }); },
+  savefood: () => { const v = sheet.d.v; if (!(v.name || '').trim()) return toast('Give the food a name.'); const f = { id: 'm' + now().toString(36), name: v.name.trim(), serving: (v.serving || '').trim() || '1 serving', p: !!v.p, v: v.v ? 1 : 0, d: v.d ? 1 : 0 }; for (const k of ['cal', 'protein', 'carbs', 'calcium', 'iron']) f[k] = v[k] || 0; S.myFoods.unshift(f); save(); render(); openSheet('food', { id: f.id }); },
+  delfood: () => { S.myFoods = S.myFoods.filter(f => f.id !== sheet.d.id); closeSheet(); commit(); },
   go: d => go(d.tab, d.sub), home: () => go(U.tab), week: () => { U.openWeek = !U.openWeek; render(); },
   undo: () => { const w = L.weekStart(today()); if (S.undoWeeks[w]) delete S.undoWeeks[w]; else S.undoWeeks[w] = true; commit(); },
   fast: d => { S.profile.fastTrack = d.v === '1'; commit(); toast(d.v === '1' ? 'Fast track is on: 10 weeks.' : 'You’re staying in Learn for the full 4 weeks.'); },
   freeday: () => { S.freeDays[L.weekStart(today())] = today(); commit(); }, why: d => openSheet('why', d),
-  bub: (d, el) => wasGreat(() => { const g = G(), n = +d.n; if (['protein', 'meals'].includes(d.k)) { g[d.k] = g[d.k] || []; g[d.k][n] = !g[d.k][n]; g[d.k] = Array.from(g[d.k], Boolean); } else g[d.k] = g[d.k] === n + 1 ? n : n + 1; setTimeout(() => { const c = $(`[data-goal="${d.k}"] [data-n="${n}"]`); if (c) c.classList.add('pop'); }); }),
+  bub: (d, el) => { const lg = L.foodGoals(S, today()).log[d.k]; if (lg !== undefined && (Array.isArray(lg) ? lg[+d.n] : lg > +d.n)) return toast('This came from your food log. Change it there.'); wasGreat(() => { const g = G(), n = +d.n; if (['protein', 'meals'].includes(d.k)) { g[d.k] = g[d.k] || []; g[d.k][n] = !g[d.k][n]; g[d.k] = Array.from(g[d.k], Boolean); } else g[d.k] = g[d.k] === n + 1 ? n : n + 1; setTimeout(() => { const c = $(`[data-goal="${d.k}"] [data-n="${n}"]`); if (c) c.classList.add('pop'); }); }); },
   move: d => wasGreat(() => { const g = G(); g.extraMin = +d.m ? (g.extraMin || 0) + +d.m : 0; }),
   repeat: () => { S.profile.repeatFrom = L.snapStart(today()); commit(true); toast(`Week 9 starts again ${S.profile.repeatFrom === today() ? 'today' : 'on ' + nice(S.profile.repeatFrom)}.`); },
   start: d => startSession(d.t), extra: d => startSession('extra', { step: 'main', minutes: +d.m, mode: 'stair' }),
@@ -646,7 +689,7 @@ const ACT = {
   period: () => { const v = $('#pd').value; if (!v || v > today()) return toast('Pick a date up to today.'); if (!S.periods.includes(v)) S.periods.push(v); commit(); }, pdate: d => { S.periods = S.periods.filter(x => x !== d.d); commit(); },
   set: d => { set()[d.k] = !set()[d.k]; commit(); }, eq: d => { S.profile.equipment[d.k] = !S.profile.equipment[d.k]; commit(); }, back: () => { S.profile.backSquat = !S.profile.backSquat; commit(); },
   obnext: () => { if (U.ob < 3) { U.ob++; return render(true); } S.onboarded = true; S.createdOn = today(); if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); commit(true); }, obback: () => { U.ob--; render(true); }, obstart: d => { S.profile.startDate = d.d; commit(); },
-  sheet: d => openSheet(d.s, d), close: closeSheet,
+  sheet: d => openSheet(d.s, { ...d }), close: closeSheet,
   delsession: d => { if (U.del !== d.id) { U.del = d.id; return drawSheet(); } S.sessions = S.sessions.filter(s => s.id !== d.id); closeSheet(); if (U.summary === d.id) U.summary = null; commit(); },
   export: () => download(`bloom-backup-${today()}.json`, JSON.stringify(S, null, 1), 'application/json'), csv: () => download(`bloom-lifts-${today()}.csv`, '\ufeff' + L.liftCsv(S.sessions), 'text/csv'),
   importok: () => { S = L.migrate(sheet.d.b, today()); S.onboarded = true; S.active = null; S.stretch = null; U.loadError = false; closeSheet(); go('today'); save(); toast('Your backup is loaded.'); },
@@ -654,6 +697,7 @@ const ACT = {
 };
 const nval = (el, max = 1000) => { const v = parseFloat(el.value); return Number.isFinite(v) ? Math.max(0, Math.min(max, v)) : null; };
 const CHG = {
+  cf: el => { const k = el.dataset.k; sheet.d.v[k] = ['name', 'serving'].includes(k) ? el.value : nval(el, 5000); },
   name: el => { S.profile.name = el.value.trim(); }, start: el => { if (el.value) { S.profile.startDate = L.snapStart(el.value); toast(`Your plan starts ${nice(S.profile.startDate, { weekday: 'long', month: 'long', day: 'numeric' })}.`); } },
   fast: el => { S.profile.fastTrack = JSON.parse(el.value); }, free: el => { set().freeDay = +el.value; }, theme: el => { set().theme = el.value; },
   trainAt: el => remind('trainAt', el.value), lightsOut: el => remind('lightsOut', el.value),
@@ -674,7 +718,7 @@ let down = false, settleT;
 const settle = () => { clearTimeout(settleT); settleT = setTimeout(() => (down ? settle() : render()), 120); };
 document.addEventListener('pointerdown', () => { down = true; }, true);
 for (const k of ['pointerup', 'pointercancel']) document.addEventListener(k, () => { down = false; }, true);
-document.addEventListener('input', e => { if (e.target.dataset.i === 'q') { U.q = e.target.value; const q = U.q.toLowerCase(); $('#lib').innerHTML = libList(Object.entries(P.exercises).filter(([, x]) => (x.name + ' ' + (x.swap || '')).toLowerCase().includes(q))); } });
+document.addEventListener('input', e => { if (e.target.dataset.i === 'fq') { U.fq = e.target.value; $('#foods').innerHTML = foodRows(); } if (e.target.dataset.i === 'q') { U.q = e.target.value; const q = U.q.toLowerCase(); $('#lib').innerHTML = libList(Object.entries(P.exercises).filter(([, x]) => (x.name + ' ' + (x.swap || '')).toLowerCase().includes(q))); } });
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('label.btn')) { e.preventDefault(); e.target.querySelector('input').click(); } });
 
 /* ---------- the clock: looks at saved times four times a second ---------- */

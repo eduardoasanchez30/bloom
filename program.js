@@ -1957,6 +1957,11 @@ const PROGRAM = {
   }
  ],
  "foodMin": "2,100–2,400",
+ "need": {
+  "cal": 2100,
+  "calcium": 1300,
+  "iron": 15
+ },
  "repsLeft": [
   [
    "3–4 left",

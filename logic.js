@@ -301,8 +301,34 @@ const Logic = (() => {
   // TODO: check. program.md counts 4 goals on a free day (movement, sleep, water, stretching). The app brief says 5, adding Training done, so the app uses 5.
   const FOOD = ['protein', 'meals', 'produce', 'calcium'];
   const count = a => (a || []).filter(Boolean).length;
+  /* ---------- food log: amounts to reach, never a limit ---------- */
+  const MEALS = ['breakfast', 'lunch', 'dinner', 'snack'], NUTR = ['cal', 'protein', 'carbs', 'calcium', 'iron'];
+  function foodDay(state, dateKey) {
+    const list = state.profile.settings.foodLog ? (state.foodLog || {})[dateKey] || [] : [];
+    const total = { cal: 0, protein: 0, carbs: 0, calcium: 0, iron: 0 }, meals = {}; let v = 0, d = 0;
+    MEALS.forEach(m => { meals[m] = { items: [], cal: 0, p: false }; });
+    list.forEach((e, i) => { NUTR.forEach(k => { total[k] += (e[k] || 0) * e.qty; }); const m = meals[e.meal]; m.items.push({ ...e, i }); m.cal += (e.cal || 0) * e.qty; if (e.p) m.p = true; v += (e.v || 0) * e.qty; d += (e.d || 0) * e.qty; });
+    return { list, total, meals, produce: Math.floor(v + 1e-9), calcium: Math.floor(d + 1e-9) };
+  }
+  // What she tapped plus what the food log already shows, so nothing is entered twice.
+  function foodGoals(state, dateKey) {
+    const g = state.dailyGoals[dateKey] || {}, f = foodDay(state, dateKey), log = { protein: MEALS.map(m => f.meals[m].p), meals: [...MEALS.map(m => f.meals[m].items.length > 0), false], produce: f.produce, calcium: f.calcium };
+    const or = (a, b) => b.map((x, i) => x || !!(a || [])[i]);
+    return { log, protein: or(g.protein, log.protein), meals: or(g.meals, log.meals), produce: Math.max(g.produce || 0, log.produce), calcium: Math.max(g.calcium || 0, log.calcium) };
+  }
+  // The last 3 fully logged days in the past week all came in under the minimum.
+  function lowFood(state, today) {
+    const days = [];
+    for (let i = 1; i <= 7 && days.length < 3; i++) { const k = addDays(today, -i), f = foodDay(state, k); if (!isFree(state, k) && MEALS.slice(0, 3).every(m => f.meals[m].items.length)) days.push(f.total.cal); }
+    return days.length === 3 && days.every(c => c < P.need.cal);
+  }
+  function mealFood(items, name, makes) {
+    const o = { name, serving: '1 serving', p: items.some(e => e.p) };
+    [...NUTR, 'v', 'd'].forEach(k => { o[k] = +(items.reduce((n, e) => n + (e[k] || 0) * e.qty, 0) / makes).toFixed(2); });
+    return o;
+  }
   function dayGoals(state, dateKey, today) {
-    const g = state.dailyGoals[dateKey] || {}, free = isFree(state, dateKey);
+    const g = state.dailyGoals[dateKey] || {}, free = isFree(state, dateKey), fd = foodGoals(state, dateKey);
     const did = state.sessions.filter(s => s.date === dateKey);
     const minutes = did.reduce((n, s) => n + (Number(s.minutes) || 0), 0) + (g.extraMin || 0);
     let training = did.some(s => s.type !== 'extra');
@@ -313,9 +339,9 @@ const Logic = (() => {
     }
     const hours = sleepHours(state.sleep[dateKey]);
     const done = {
-      move: minutes >= 60, training, protein: count(g.protein) >= 4,
-      meals: count((g.meals || []).slice(0, 3)) === 3 && count((g.meals || []).slice(3)) >= 1,
-      produce: (g.produce || 0) >= 5, calcium: (g.calcium || 0) >= 3, water: (g.water || 0) >= 7,
+      move: minutes >= 60, training, protein: count(fd.protein) >= 4,
+      meals: count(fd.meals.slice(0, 3)) === 3 && count(fd.meals.slice(3)) >= 1,
+      produce: fd.produce >= 5, calcium: fd.calcium >= 3, water: (g.water || 0) >= 7,
       stretch: !!g.stretch, sleep: hours !== null && hours >= 8 && hours <= 10,
     };
     const ids = P.goals.map(x => x.id).filter(id => !(free && FOOD.includes(id)));
@@ -358,9 +384,9 @@ const Logic = (() => {
       schemaVersion: SCHEMA, createdOn: today, onboarded: false,
       profile: {
         name: '', startDate: snapStart(today), fastTrack: null, units: 'lb', equipment: eq, repeatFrom: null, backSquat: false,
-        settings: { freeDay: 6, weighIn: false, photos: false, periods: false, trainAt: '', lightsOut: '', theme: 'auto', sound: true, vibrate: true, steps: {}, bars: {} },
+        settings: { freeDay: 6, weighIn: false, photos: false, periods: false, foodLog: true, showCal: true, trainAt: '', lightsOut: '', theme: 'auto', sound: true, vibrate: true, steps: {}, bars: {} },
       },
-      sessions: [], dailyGoals: {}, sleep: {}, weighIns: [], periods: [], readiness: {}, freeDays: {}, undoWeeks: {}, active: null, stretch: null,
+      sessions: [], dailyGoals: {}, sleep: {}, weighIns: [], periods: [], readiness: {}, freeDays: {}, undoWeeks: {}, foodLog: {}, myFoods: [], active: null, stretch: null,
     };
   }
   // Older saves get any missing fields. Future versions add their steps here.
@@ -399,6 +425,9 @@ const Logic = (() => {
     if (b.dailyGoals && !Object.values(b.dailyGoals).every(g => obj(g) && ['extraMin', 'produce', 'calcium', 'water'].every(k => okNum(g[k])) && ['protein', 'meals'].every(k => g[k] === undefined || Array.isArray(g[k])))) return 'The daily records in this file are damaged.';
     if (b.freeDays && !Object.values(b.freeDays).every(d => DATE.test(d))) return 'The daily records in this file are damaged.';
     if (b.sleep && !Object.values(b.sleep).every(s => obj(s) && (!s.bed || TIME.test(s.bed)) && (!s.wake || TIME.test(s.wake)))) return 'The sleep records in this file are damaged.';
+    const foodOk = f => obj(f) && typeof f.name === 'string' && typeof f.serving === 'string' && [...NUTR, 'v', 'd'].every(k => num(f[k]) && f[k] >= 0);
+    if (b.foodLog !== undefined && !(obj(b.foodLog) && Object.entries(b.foodLog).every(([k, l]) => DATE.test(k) && Array.isArray(l) && l.every(e => foodOk(e) && MEALS.includes(e.meal) && num(e.qty) && e.qty > 0)))) return 'The food log in this file is damaged.';
+    if (b.myFoods !== undefined && !(Array.isArray(b.myFoods) && b.myFoods.every(f => foodOk(f) && typeof f.id === 'string'))) return 'The saved foods in this file are damaged.';
     if (b.weighIns !== undefined && !(Array.isArray(b.weighIns) && b.weighIns.every(w => obj(w) && DATE.test(w.date) && num(w.weight)))) return 'The weigh-ins in this file are damaged.';
     if (b.periods !== undefined && !(Array.isArray(b.periods) && b.periods.every(d => DATE.test(d)))) return 'The period notes in this file are damaged.';
     return null;
@@ -410,6 +439,6 @@ const Logic = (() => {
     return rows.map(r => r.map(q).join(',')).join('\r\n');
   }
 
-  return { LIFTS, CARDIO, isLift, dayKey, parseKey, addDays, diffDays, weekday, weekStart, snapStart, planWeek, phaseOf, isLight, isTest, weekInfo, resolveWorkout, autoSwap, noSwapFor, target, lightRounds, cardioPlan, newTimer, tick, segLeft, nextSeg, pause, timerMs, planDays, weekSchedule, liftBlocked, liftKey, history, bestSet, stepFor, suggest, plateau, newBests, cardioImproved, platesFor, cardioMinutes, shinSwap, sleepHours, freeDayOf, isFree, canMoveFree, dayGoals, streak, weekGoals, weightTrend, periodGap, freshState, migrate, checkBackup, liftCsv, SCHEMA, MIN };
+  return { LIFTS, CARDIO, isLift, dayKey, parseKey, addDays, diffDays, weekday, weekStart, snapStart, planWeek, phaseOf, isLight, isTest, weekInfo, resolveWorkout, autoSwap, noSwapFor, target, lightRounds, cardioPlan, newTimer, tick, segLeft, nextSeg, pause, timerMs, planDays, weekSchedule, liftBlocked, liftKey, history, bestSet, stepFor, suggest, plateau, newBests, cardioImproved, platesFor, cardioMinutes, shinSwap, sleepHours, freeDayOf, isFree, canMoveFree, MEALS, foodDay, foodGoals, lowFood, mealFood, dayGoals, streak, weekGoals, weightTrend, periodGap, freshState, migrate, checkBackup, liftCsv, SCHEMA, MIN };
 })();
 globalThis.Logic = Logic;
